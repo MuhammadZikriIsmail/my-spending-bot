@@ -18,7 +18,7 @@ Telegram message (mobile / desktop)
       └── photo/PDF ── receipt.ts (gemini-4-hydrogen JSON schema) ─► validation.ts ─► DB
 ```
 
-Every reply passes through `personality.ts` (`gemini-3.5-flash-lite`) before being sent, so your chosen persona is applied consistently regardless of how the expense was entered.
+Personality rewriting (`personality.ts`) is currently disabled in `worker.ts` to save tokens and latency, and kept in the codebase so it can be re-enabled easily if needed.
 
 ## Stack
 

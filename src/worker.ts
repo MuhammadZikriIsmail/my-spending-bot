@@ -9,7 +9,6 @@ import { runAgent } from "./ai";
 import { executeTool } from "./tools";
 import {
   dbGetCategoriesText,
-  dbGetPersonalityRule,
   dbGetRecentAmounts,
   dbGetUserByTelegramId,
   dbInsertExpense,
@@ -17,7 +16,6 @@ import {
   parseExpenseDate,
   type UserRecord,
 } from "./tools-db";
-import { applyPersonality, parsePersonality } from "./personality";
 import { transcribeVoiceNote } from "./audio";
 import { extractExpenseFromMedia } from "./receipt";
 import { validateExtractedExpense } from "./validation";
@@ -306,16 +304,18 @@ async function handleReceiptMedia(
   await replyToUser(reply, chatId, user, env);
 }
 
-/** Applies the user's personality skin (if any), then sends via Telegram. */
+/**
+ * Sends a reply via Telegram.
+ * Personality rewriting (see `./personality.ts`) is intentionally disabled to
+ * avoid extra D1 reads, Gemini token usage, and response latency.
+ */
 async function replyToUser(
   reply: string,
   chatId: number,
-  user: UserRecord,
+  _user: UserRecord,
   env: Env
 ): Promise<void> {
-  const personality = parsePersonality(await dbGetPersonalityRule(env.DB, user.id));
-  const styledReply = await applyPersonality(reply, personality, env.GEMINI_API_KEY);
-  await sendTelegramMessage(chatId, styledReply, env.TELEGRAM_BOT_TOKEN);
+  await sendTelegramMessage(chatId, reply, env.TELEGRAM_BOT_TOKEN);
 }
 
 export default app;
