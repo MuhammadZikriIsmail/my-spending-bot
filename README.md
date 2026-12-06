@@ -88,3 +88,11 @@ curl -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
     "secret_token": "<TELEGRAM_WEBHOOK_SECRET>"
   }'
 ```
+
+### 6. Automatic deploys via GitHub Actions
+`.github/workflows/deploy.yml` runs `npm run typecheck` and `npm test` on every PR and push to `main`, and automatically deploys to Cloudflare Workers on pushes to `main` (or manual `workflow_dispatch`).
+
+Add these two repository secrets in GitHub (**Settings → Secrets and variables → Actions**):
+- `CLOUDFLARE_API_TOKEN` — API token created with the **Edit Cloudflare Workers** template
+- `CLOUDFLARE_ACCOUNT_ID` — your Cloudflare Account ID (visible in the right sidebar of the Workers & Pages dashboard)
+
