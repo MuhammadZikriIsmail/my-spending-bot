@@ -124,10 +124,14 @@ export async function extractExpenseFromMedia(
         mime_type: "application/json",
         schema: RECEIPT_SCHEMA,
       },
-      generation_config: { max_output_tokens: 350, temperature: 0 },
+      generation_config: {
+        thinking_level: "minimal",
+        max_output_tokens: 2048,
+      },
       store: false,
     },
-    geminiApiKey
+    geminiApiKey,
+    { timeoutMs: 25_000 }
   );
 
   const raw = extractOutputText(interaction);

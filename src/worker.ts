@@ -93,22 +93,27 @@ app.post("/telegram", async (c) => {
   }
 
   // 5. Route by Telegram message type
-  if (msg.text) {
-    await handleText(msg.text, chatId, user, c.env);
-  } else if (msg.voice) {
-    await handleAudio(msg.voice.file_id, msg.voice.mime_type, chatId, user, c.env);
-  } else if (msg.audio) {
-    await handleAudio(msg.audio.file_id, msg.audio.mime_type, chatId, user, c.env);
-  } else if (msg.photo?.length) {
-    const largest = msg.photo[msg.photo.length - 1];
-    await handleReceiptMedia(largest.file_id, "image", msg.caption?.trim() || null, "image/jpeg", chatId, user, c.env);
-  } else if (msg.document) {
-    await handleDocument(msg, chatId, user, c.env);
-  } else if (msg.video) {
-    await replyToUser("📹 I can't read videos yet — please send the receipt as a photo or PDF instead!", chatId, user, c.env);
-  } else {
-    console.log("❓ Unsupported Telegram message payload:", senderId);
-    await replyToUser("I can only understand text, photos, PDFs, and voice notes right now.", chatId, user, c.env);
+  try {
+    if (msg.text) {
+      await handleText(msg.text, chatId, user, c.env);
+    } else if (msg.voice) {
+      await handleAudio(msg.voice.file_id, msg.voice.mime_type, chatId, user, c.env);
+    } else if (msg.audio) {
+      await handleAudio(msg.audio.file_id, msg.audio.mime_type, chatId, user, c.env);
+    } else if (msg.photo?.length) {
+      const largest = msg.photo[msg.photo.length - 1];
+      await handleReceiptMedia(largest.file_id, "image", msg.caption?.trim() || null, "image/jpeg", chatId, user, c.env);
+    } else if (msg.document) {
+      await handleDocument(msg, chatId, user, c.env);
+    } else if (msg.video) {
+      await replyToUser("📹 I can't read videos yet — please send the receipt as a photo or PDF instead!", chatId, user, c.env);
+    } else {
+      console.log("❓ Unsupported Telegram message payload:", senderId);
+      await replyToUser("I can only understand text, photos, PDFs, and voice notes right now.", chatId, user, c.env);
+    }
+  } catch (e) {
+    console.log("❌ Unhandled error processing Telegram message:", user.id, e);
+    await sendTelegramMessage(chatId, "❌ Something went wrong. Please try again.", c.env.TELEGRAM_BOT_TOKEN);
   }
 
   return c.text("OK", 200);

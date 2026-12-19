@@ -50,10 +50,14 @@ ${categoriesBlock}`;
         system_instruction: systemInstruction,
         input: steps,
         tools: TOOL_DEFINITIONS,
-        generation_config: { max_output_tokens: 512 },
+        generation_config: {
+          thinking_level: "low",
+          max_output_tokens: 2048,
+        },
         store: false,
       },
-      env.GEMINI_API_KEY
+      env.GEMINI_API_KEY,
+      { timeoutMs: 15_000 }
     );
 
     if (!interaction) {

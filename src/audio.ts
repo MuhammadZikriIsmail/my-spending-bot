@@ -42,10 +42,14 @@ export async function transcribeVoiceNote(
         { type: "text", text: TRANSCRIPTION_PROMPT },
         { type: "audio", data: base64, mime_type: mimeType },
       ],
-      generation_config: { max_output_tokens: 300, temperature: 0 },
+      generation_config: {
+        thinking_level: "minimal",
+        max_output_tokens: 1024,
+      },
       store: false,
     },
-    geminiApiKey
+    geminiApiKey,
+    { timeoutMs: 25_000 }
   );
 
   const text = extractOutputText(interaction) ?? "";

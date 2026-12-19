@@ -1,8 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getMalaysiaDateContext, parseExpenseDate } from "../tools-db";
 import { validateExtractedExpense } from "../validation";
 import { formatTextAsTelegramHtml } from "../telegram";
-import { extractFunctionCalls, extractOutputText } from "../gemini";
+import {
+  createInteraction,
+  extractFunctionCalls,
+  extractOutputText,
+  GEMINI_AGENT_MODEL,
+  GEMINI_FALLBACK_MODEL,
+  sanitizeRequestForModel,
+} from "../gemini";
 import { app, type Env } from "../worker";
 
 describe("getMalaysiaDateContext", () => {
@@ -112,6 +119,62 @@ describe("Gemini response extractors", () => {
     });
     expect(calls).toHaveLength(1);
     expect(calls[0].name).toBe("get_budget");
+  });
+});
+
+describe("Gemini client sanitization & fallback", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("upgrades thinking_level minimal to low and strips temperature for Gemini 4 models", () => {
+    const sanitized = sanitizeRequestForModel({
+      model: "gemini-4-hydrogen",
+      input: "hi",
+      generation_config: { thinking_level: "minimal", temperature: 0, max_output_tokens: 2048 },
+    });
+    expect(sanitized.generation_config).toEqual({ thinking_level: "low", max_output_tokens: 2048 });
+  });
+
+  it("preserves minimal thinking_level for gemini-3.5-flash-lite", () => {
+    const req = {
+      model: GEMINI_AGENT_MODEL,
+      input: "hi",
+      generation_config: { thinking_level: "minimal" as const, max_output_tokens: 1024 },
+    };
+    expect(sanitizeRequestForModel(req)).toEqual(req);
+  });
+
+  it("falls back to GEMINI_FALLBACK_MODEL on timeout/network failure with sanitized config", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValueOnce(new Error("The operation was aborted due to timeout"))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "int_fallback",
+            status: "completed",
+            steps: [{ type: "model_output", content: [{ type: "text", text: "Hi there!" }] }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+    const res = await createInteraction(
+      {
+        model: GEMINI_AGENT_MODEL,
+        input: "hi",
+        generation_config: { thinking_level: "minimal", max_output_tokens: 1024 },
+      },
+      "test-key",
+      { timeoutMs: 5_000 }
+    );
+
+    expect(extractOutputText(res)).toBe("Hi there!");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(secondBody.model).toBe(GEMINI_FALLBACK_MODEL);
+    expect(secondBody.generation_config.thinking_level).toBe("low");
   });
 });
 

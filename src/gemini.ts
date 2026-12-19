@@ -8,9 +8,14 @@
 
 const GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interactions";
 
-export const GEMINI_AGENT_MODEL       = "gemini-4-hydrogen";
-export const GEMINI_FALLBACK_MODEL    = "gemini-3.5-flash-lite";
+export const GEMINI_AGENT_MODEL       = "gemini-3.5-flash-lite";
+export const GEMINI_FALLBACK_MODEL    = "gemini-4-hydrogen";
 export const GEMINI_PERSONALITY_MODEL = "gemini-3.5-flash-lite";
+
+const DEFAULT_TIMEOUT_MS = 15_000;
+const RETRYABLE_STATUSES = new Set([0, 429, 500, 502, 503, 504]);
+
+export type GeminiThinkingLevel = "minimal" | "low" | "medium" | "high" | "xhigh";
 
 export type GeminiContent =
   | { type: "text"; text: string }
@@ -77,6 +82,7 @@ export type CreateInteractionRequest = {
   generation_config?: {
     max_output_tokens?: number;
     temperature?: number;
+    thinking_level?: GeminiThinkingLevel;
   };
   store?: boolean;
 };
@@ -88,10 +94,37 @@ export type GeminiInteraction = {
   errors?: unknown[];
 };
 
+/**
+ * Normalizes model-specific generation_config constraints before sending:
+ * - Gemini 4 models reject `thinking_level: "minimal"` (minimum is `"low"`)
+ *   and disallow sampling params like `temperature`.
+ */
+export function sanitizeRequestForModel(
+  request: CreateInteractionRequest
+): CreateInteractionRequest {
+  if (!request.model.startsWith("gemini-4-") || !request.generation_config) {
+    return request;
+  }
+
+  const { temperature: _ignoredTemp, ...restConfig } = request.generation_config;
+  if (restConfig.thinking_level === "minimal") {
+    restConfig.thinking_level = "low";
+  }
+
+  return {
+    ...request,
+    generation_config: restConfig,
+  };
+}
+
 async function postInteraction(
   request: CreateInteractionRequest,
-  apiKey: string
+  apiKey: string,
+  timeoutMs: number
 ): Promise<{ status: number; data: GeminiInteraction | null; errorText?: string }> {
+  const sanitized = sanitizeRequestForModel(request);
+  const startedAt = Date.now();
+
   try {
     const response = await fetch(GEMINI_INTERACTIONS_URL, {
       method: "POST",
@@ -101,17 +134,24 @@ async function postInteraction(
       },
       body: JSON.stringify({
         store: false,
-        ...request,
+        ...sanitized,
       }),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
+    const elapsedMs = Date.now() - startedAt;
+
     if (!response.ok) {
-      return { status: response.status, data: null, errorText: await response.text() };
+      const errorText = await response.text();
+      console.log(`⚠️ Gemini ${sanitized.model} HTTP ${response.status} (${elapsedMs}ms):`, errorText.slice(0, 300));
+      return { status: response.status, data: null, errorText };
     }
 
+    console.log(`⚡ Gemini ${sanitized.model} ok (${elapsedMs}ms)`);
     return { status: response.status, data: (await response.json()) as GeminiInteraction };
   } catch (e) {
-    console.log("❌ Gemini API call failed:", e);
+    const elapsedMs = Date.now() - startedAt;
+    console.log(`❌ Gemini ${sanitized.model} failed after ${elapsedMs}ms:`, e);
     return { status: 0, data: null };
   }
 }
@@ -119,36 +159,34 @@ async function postInteraction(
 /**
  * Calls POST /v1/interactions with `store: false` by default so personal
  * spending prompts and receipts are not persisted on Google's interaction store.
- * Automatically falls back to GEMINI_FALLBACK_MODEL on transient 503/429 spikes.
+ * Enforces a per-request timeout and automatically falls back to
+ * GEMINI_FALLBACK_MODEL on timeouts, network errors, 429, or 5xx responses.
  */
 export async function createInteraction(
   request: CreateInteractionRequest,
-  apiKey: string
+  apiKey: string,
+  options?: { timeoutMs?: number }
 ): Promise<GeminiInteraction | null> {
-  const first = await postInteraction(request, apiKey);
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const first = await postInteraction(request, apiKey, timeoutMs);
   if (first.data) return first.data;
 
   if (
-    (first.status === 503 || first.status === 429) &&
+    RETRYABLE_STATUSES.has(first.status) &&
     request.model !== GEMINI_FALLBACK_MODEL
   ) {
     console.log(
-      `⚠️ Gemini ${request.model} returned ${first.status}, falling back to ${GEMINI_FALLBACK_MODEL}`
+      `⚠️ Gemini ${request.model} failed (status=${first.status}), falling back to ${GEMINI_FALLBACK_MODEL}`
     );
     const fallback = await postInteraction(
       { ...request, model: GEMINI_FALLBACK_MODEL },
-      apiKey
+      apiKey,
+      Math.min(timeoutMs, 20_000)
     );
     if (fallback.data) return fallback.data;
-    if (fallback.status) {
-      console.log("❌ Gemini fallback API error:", fallback.status, fallback.errorText);
-    }
     return null;
   }
 
-  if (first.status) {
-    console.log("❌ Gemini API error:", first.status, first.errorText);
-  }
   return null;
 }
 

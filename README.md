@@ -13,9 +13,9 @@ Telegram message (mobile / desktop)
  worker.ts  (Hono webhook POST /telegram — verifies secret, allowlist, update dedup)
       │
       ├── slash cmd ───────────────────────────► tools.ts (instant, no LLM call)
-      ├── text      ───────────────────────────► ai.ts (gemini-4-hydrogen tool-calling loop)
-      ├── voice     ── audio.ts (gemini-4-hydrogen inline audio) ──► ai.ts
-      └── photo/PDF ── receipt.ts (gemini-4-hydrogen JSON schema) ─► validation.ts ─► DB
+      ├── text      ───────────────────────────► ai.ts (gemini-3.5-flash-lite tool-calling loop)
+      ├── voice     ── audio.ts (gemini-3.5-flash-lite inline audio) ──► ai.ts
+      └── photo/PDF ── receipt.ts (gemini-3.5-flash-lite JSON schema) ─► validation.ts ─► DB
 ```
 
 Personality rewriting (`personality.ts`) is currently disabled in `worker.ts` to save tokens and latency, and kept in the codebase so it can be re-enabled easily if needed.
@@ -25,8 +25,8 @@ Personality rewriting (`personality.ts`) is currently disabled in `worker.ts` to
 - **Runtime**: Cloudflare Workers (single worker, Hono router, zero runtime AI SDK deps)
 - **Database**: Cloudflare D1 (`spending-db`) via Drizzle ORM
 - **AI**: Google Gemini Interactions API (`POST https://generativelanguage.googleapis.com/v1/interactions`, `store: false`)
-  - `gemini-4-hydrogen` — tool-calling agent loop, native voice note transcription, native image & PDF receipt extraction with JSON schema
-  - `gemini-3.5-flash-lite` — fast per-user personality rewrite
+  - `gemini-3.5-flash-lite` — fast, low-cost primary model for tool-calling agent loop (`thinking_level: "low"`), native voice note transcription, and native image & PDF receipt extraction (`thinking_level: "minimal"`)
+  - `gemini-4-hydrogen` — automatic fallback (`thinking_level: "low"`) on timeouts, rate limits, or 5xx errors
 - **Messaging**: Telegram Bot API
 
 ## Data model (`src/schema.ts`)
@@ -42,8 +42,8 @@ Personality rewriting (`personality.ts`) is currently disabled in `worker.ts` to
 |---|---|
 | `src/worker.ts` | Hono webhook entrypoint (`GET /`, `POST /telegram`) — auth, allowlist, dedup, routing |
 | `src/telegram.ts` | Telegram Bot API adapter (typing indicator, safe HTML formatting, file downloads) |
-| `src/gemini.ts` | Lightweight `fetch`-based Gemini Interactions `v1` client + response extractors |
-| `src/ai.ts` | Tool-calling agent loop (`gemini-4-hydrogen`) with Malaysia date/rollover context |
+| `src/gemini.ts` | Lightweight `fetch`-based Gemini Interactions `v1` client + timeout/fallback + extractors |
+| `src/ai.ts` | Tool-calling agent loop (`gemini-3.5-flash-lite`) with Malaysia date/rollover context |
 | `src/tools.ts` | Gemini function tool declarations + handlers (insert, query, undo, budget, help, links) |
 | `src/tools-db.ts` | Drizzle D1 reads/writes, Malaysia date parsing (`YYYY-MM-DD` & `dd/mm`), user linking |
 | `src/audio.ts` | Downloads Telegram voice/audio notes and transcribes via Gemini inline audio |
