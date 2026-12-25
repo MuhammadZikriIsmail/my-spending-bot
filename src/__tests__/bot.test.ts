@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getMalaysiaDateContext, parseExpenseDate } from "../tools-db";
 import { validateExtractedExpense } from "../validation";
-import { formatTextAsTelegramHtml } from "../telegram";
+import { formatTextAsTelegramHtml, splitTelegramMessage } from "../telegram";
 import {
   createInteraction,
   extractFunctionCalls,
@@ -10,6 +10,11 @@ import {
   GEMINI_FALLBACK_MODEL,
   sanitizeRequestForModel,
 } from "../gemini";
+import {
+  formatMonthlyReportHeader,
+  formatYearlyReportHeader,
+  parseReportArgs,
+} from "../report";
 import { app, type Env } from "../worker";
 
 describe("getMalaysiaDateContext", () => {
@@ -245,3 +250,103 @@ describe("Telegram webhook guards", () => {
     expect(res.status).toBe(200);
   });
 });
+
+describe("Telegram formatting extras & splitting", () => {
+  it("converts **double-asterisk bold** safely", () => {
+    expect(formatTextAsTelegramHtml("• **Top Drivers:** Food & Grab")).toBe(
+      "• <b>Top Drivers:</b> Food &amp; Grab"
+    );
+  });
+
+  it("splits long messages along paragraph boundaries under maxLength", () => {
+    const longText = ["Paragraph one".repeat(10), "Paragraph two".repeat(10), "Paragraph three".repeat(10)].join("\n\n");
+    const chunks = splitTelegramMessage(longText, 160);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(160);
+    }
+    expect(chunks.join("\n\n")).toBe(longText);
+  });
+});
+
+describe("Spending reports (monthly & yearly)", () => {
+  const janRef = new Date("2026-01-10T04:00:00Z"); // 2026-01-10 MYT
+  const decRef = new Date("2026-12-25T04:00:00Z"); // 2026-12-25 MYT
+
+  it("parses /report slash arguments for monthly and yearly targets", () => {
+    expect(parseReportArgs("", decRef)).toEqual({ scope: "month", month: 12, year: 2026 });
+    expect(parseReportArgs("last", janRef)).toEqual({ scope: "month", month: 12, year: 2025 });
+    expect(parseReportArgs("lepas", decRef)).toEqual({ scope: "month", month: 11, year: 2026 });
+    expect(parseReportArgs("year", decRef)).toEqual({ scope: "year", year: 2026 });
+    expect(parseReportArgs("tahun lepas", decRef)).toEqual({ scope: "year", year: 2025 });
+    expect(parseReportArgs("2025", decRef)).toEqual({ scope: "year", year: 2025 });
+    expect(parseReportArgs("11", decRef)).toEqual({ scope: "month", month: 11, year: 2026 });
+    expect(parseReportArgs("2026-03", decRef)).toEqual({ scope: "month", month: 3, year: 2026 });
+    expect(parseReportArgs("05/2025", decRef)).toEqual({ scope: "month", month: 5, year: 2025 });
+    expect(parseReportArgs("mac 2025", decRef)).toEqual({ scope: "month", month: 3, year: 2025 });
+  });
+
+  it("formats monthly report with MoM delta, budget progress, and top expenses", () => {
+    const header = formatMonthlyReportHeader(
+      {
+        month: 12,
+        year: 2026,
+        previousMonth: 11,
+        previousMonthYear: 2026,
+        totalAmount: 1500,
+        transactionCount: 25,
+        activeDays: 15,
+        previousMonthTotal: 1200,
+        categories: [
+          { category: "Food", subcategory: "Lunch", total: 900 },
+          { category: "Transport", subcategory: "Grab", total: 600 },
+        ],
+        topExpenses: [
+          { amount: 350, category: "Food", subcategory: "Groceries", description: "Jaya Grocer", expense_date: "2026-12-12" },
+        ],
+        weeklyTotals: [{ week: 1, total: 500, count: 10 }, { week: 2, total: 1000, count: 15 }],
+        budgetJson: JSON.stringify({
+          total: 2000,
+          Food: { total: 800, items: { Lunch: 800 } },
+          Transport: { total: 600, items: { Grab: 600 } },
+        }),
+      },
+      decRef
+    );
+
+    expect(header).toContain("Monthly Spending Report — Dec 2026");
+    expect(header).toContain("RM1,500.00");
+    expect(header).toContain("+25.0%");
+    expect(header).toContain("75% · RM500.00 left");
+    expect(header).toContain("113% of RM800.00");
+    expect(header).toContain("Jaya Grocer");
+  });
+
+  it("formats yearly report with monthly breakdown, highs/lows, and top categories", () => {
+    const header = formatYearlyReportHeader({
+      year: 2026,
+      totalAmount: 12000,
+      transactionCount: 180,
+      monthlyTotals: [
+        { month: 1, total: 3000, count: 45 },
+        { month: 2, total: 2000, count: 35 },
+        { month: 12, total: 7000, count: 100 },
+      ],
+      categories: [
+        { category: "Food", subcategory: "Dining", total: 7200 },
+        { category: "Travel", subcategory: "Flights", total: 4800 },
+      ],
+      topExpenses: [
+        { amount: 2400, category: "Travel", subcategory: "Flights", description: "KL-Tokyo Flight", expense_date: "2026-12-01" },
+      ],
+      budgetJson: JSON.stringify({ total: 3500 }),
+    });
+
+    expect(header).toContain("Annual Spending Report — 2026");
+    expect(header).toContain("RM12,000.00");
+    expect(header).toContain("Highest month:* Dec");
+    expect(header).toContain("Lowest month:* Feb");
+    expect(header).toContain("KL-Tokyo Flight");
+  });
+});
+

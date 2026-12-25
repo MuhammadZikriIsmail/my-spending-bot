@@ -19,6 +19,7 @@ import {
 import { transcribeVoiceNote } from "./audio";
 import { extractExpenseFromMedia } from "./receipt";
 import { validateExtractedExpense } from "./validation";
+import { parseReportArgs } from "./report";
 import {
   replyHelp,
   replyInsertError,
@@ -130,14 +131,30 @@ async function handleText(
   console.log("📩 Incoming text:", user.id, text);
 
   // Fast-path Telegram slash commands (avoids an unnecessary LLM round-trip)
-  const slashCommand = text.split(/\s+/)[0].toLowerCase().replace(/@\w+$/, "");
+  const rawFirstToken = text.split(/\s+/)[0];
+  const slashCommand = rawFirstToken.toLowerCase().replace(/@\w+$/, "");
+  const commandArgs = text.slice(rawFirstToken.length).trim();
+
   switch (slashCommand) {
     case "/start":
     case "/help":
       await sendTelegramMessage(chatId, replyHelp(), env.TELEGRAM_BOT_TOKEN);
       return;
     case "/summary": {
+      if (commandArgs) break; // Let runAgent parse arguments like "/summary bulan lepas"
       const reply = await executeTool("query_expenses", { mode: "summary" }, user, env.DB, env.WEB_URL);
+      await replyToUser(reply, chatId, user, env);
+      return;
+    }
+    case "/report": {
+      const target = parseReportArgs(commandArgs);
+      const reply = await executeTool("analyze_spending", target, user, env.DB, env.WEB_URL, env.GEMINI_API_KEY);
+      await replyToUser(reply, chatId, user, env);
+      return;
+    }
+    case "/year": {
+      const target = parseReportArgs(commandArgs || "year");
+      const reply = await executeTool("analyze_spending", target, user, env.DB, env.WEB_URL, env.GEMINI_API_KEY);
       await replyToUser(reply, chatId, user, env);
       return;
     }

@@ -325,3 +325,229 @@ export async function dbGetRecentAmounts(
 
   return rows.map(r => r.amount);
 }
+
+export type MonthlyTotalRow = { month: number; total: number; count: number };
+export type WeeklyTotalRow  = { week: number; total: number; count: number };
+
+export type MonthlyReportData = {
+  month: number;
+  year: number;
+  previousMonth: number;
+  previousMonthYear: number;
+  totalAmount: number;
+  transactionCount: number;
+  activeDays: number;
+  previousMonthTotal: number;
+  categories: SummaryRow[];
+  topExpenses: ListRow[];
+  weeklyTotals: WeeklyTotalRow[];
+  budgetJson: string | null;
+};
+
+export type YearlyReportData = {
+  year: number;
+  totalAmount: number;
+  transactionCount: number;
+  monthlyTotals: MonthlyTotalRow[];
+  categories: SummaryRow[];
+  topExpenses: ListRow[];
+  budgetJson: string | null;
+};
+
+export async function dbGetMonthlyReportData(
+  d1: D1Database,
+  userId: number,
+  month: number,
+  year: number
+): Promise<MonthlyReportData> {
+  const orm = db(d1);
+  const monthStr = String(month).padStart(2, "0");
+  const yearStr  = String(year);
+
+  const previousMonth = month === 1 ? 12 : month - 1;
+  const previousMonthYear = month === 1 ? year - 1 : year;
+  const prevMonthStr = String(previousMonth).padStart(2, "0");
+  const prevYearStr  = String(previousMonthYear);
+
+  const monthCond = and(
+    eq(schema.expenses.user_id, userId),
+    sql`strftime('%m', ${schema.expenses.expense_date}) = ${monthStr}`,
+    sql`strftime('%Y', ${schema.expenses.expense_date}) = ${yearStr}`
+  );
+
+  const prevMonthCond = and(
+    eq(schema.expenses.user_id, userId),
+    sql`strftime('%m', ${schema.expenses.expense_date}) = ${prevMonthStr}`,
+    sql`strftime('%Y', ${schema.expenses.expense_date}) = ${prevYearStr}`
+  );
+
+  const [totalsRow, prevTotalsRow, categoryRows, topRows, weekRows, budgetJson] = await Promise.all([
+    orm
+      .select({
+        total:      sql<number>`COALESCE(SUM(${schema.expenses.amount}), 0)`,
+        count:      sql<number>`COUNT(*)`,
+        activeDays: sql<number>`COUNT(DISTINCT ${schema.expenses.expense_date})`,
+      })
+      .from(schema.expenses)
+      .where(monthCond)
+      .get(),
+    orm
+      .select({
+        total: sql<number>`COALESCE(SUM(${schema.expenses.amount}), 0)`,
+      })
+      .from(schema.expenses)
+      .where(prevMonthCond)
+      .get(),
+    orm
+      .select({
+        category:    schema.expenses.category,
+        subcategory: schema.expenses.subcategory,
+        total:       sql<number>`SUM(${schema.expenses.amount})`,
+      })
+      .from(schema.expenses)
+      .where(monthCond)
+      .groupBy(schema.expenses.category, schema.expenses.subcategory)
+      .orderBy(sql`SUM(${schema.expenses.amount}) DESC`)
+      .all(),
+    orm
+      .select({
+        amount:       schema.expenses.amount,
+        category:     schema.expenses.category,
+        subcategory:  schema.expenses.subcategory,
+        description:  schema.expenses.description,
+        expense_date: schema.expenses.expense_date,
+      })
+      .from(schema.expenses)
+      .where(monthCond)
+      .orderBy(sql`${schema.expenses.amount} DESC, ${schema.expenses.expense_date} DESC`)
+      .limit(5)
+      .all(),
+    orm
+      .select({
+        week:  sql<number>`CASE WHEN CAST(strftime('%d', ${schema.expenses.expense_date}) AS INTEGER) <= 7 THEN 1 WHEN CAST(strftime('%d', ${schema.expenses.expense_date}) AS INTEGER) <= 14 THEN 2 WHEN CAST(strftime('%d', ${schema.expenses.expense_date}) AS INTEGER) <= 21 THEN 3 ELSE 4 END`,
+        total: sql<number>`SUM(${schema.expenses.amount})`,
+        count: sql<number>`COUNT(*)`,
+      })
+      .from(schema.expenses)
+      .where(monthCond)
+      .groupBy(sql`CASE WHEN CAST(strftime('%d', ${schema.expenses.expense_date}) AS INTEGER) <= 7 THEN 1 WHEN CAST(strftime('%d', ${schema.expenses.expense_date}) AS INTEGER) <= 14 THEN 2 WHEN CAST(strftime('%d', ${schema.expenses.expense_date}) AS INTEGER) <= 21 THEN 3 ELSE 4 END`)
+      .orderBy(sql`1 ASC`)
+      .all(),
+    dbGetBudgetRule(d1, userId),
+  ]);
+
+  return {
+    month,
+    year,
+    previousMonth,
+    previousMonthYear,
+    totalAmount: Number(totalsRow?.total ?? 0),
+    transactionCount: Number(totalsRow?.count ?? 0),
+    activeDays: Number(totalsRow?.activeDays ?? 0),
+    previousMonthTotal: Number(prevTotalsRow?.total ?? 0),
+    categories: categoryRows.map(r => ({
+      category: r.category,
+      subcategory: r.subcategory ?? "",
+      total: Number(r.total ?? 0),
+    })),
+    topExpenses: topRows.map(r => ({
+      amount: Number(r.amount),
+      category: r.category,
+      subcategory: r.subcategory ?? "",
+      description: r.description ?? "",
+      expense_date: r.expense_date,
+    })),
+    weeklyTotals: weekRows.map(r => ({
+      week: Number(r.week),
+      total: Number(r.total ?? 0),
+      count: Number(r.count ?? 0),
+    })),
+    budgetJson,
+  };
+}
+
+export async function dbGetYearlyReportData(
+  d1: D1Database,
+  userId: number,
+  year: number
+): Promise<YearlyReportData> {
+  const orm = db(d1);
+  const yearStr = String(year);
+
+  const yearCond = and(
+    eq(schema.expenses.user_id, userId),
+    sql`strftime('%Y', ${schema.expenses.expense_date}) = ${yearStr}`
+  );
+
+  const [totalsRow, monthlyRows, categoryRows, topRows, budgetJson] = await Promise.all([
+    orm
+      .select({
+        total: sql<number>`COALESCE(SUM(${schema.expenses.amount}), 0)`,
+        count: sql<number>`COUNT(*)`,
+      })
+      .from(schema.expenses)
+      .where(yearCond)
+      .get(),
+    orm
+      .select({
+        month: sql<number>`CAST(strftime('%m', ${schema.expenses.expense_date}) AS INTEGER)`,
+        total: sql<number>`SUM(${schema.expenses.amount})`,
+        count: sql<number>`COUNT(*)`,
+      })
+      .from(schema.expenses)
+      .where(yearCond)
+      .groupBy(sql`CAST(strftime('%m', ${schema.expenses.expense_date}) AS INTEGER)`)
+      .orderBy(sql`1 ASC`)
+      .all(),
+    orm
+      .select({
+        category:    schema.expenses.category,
+        subcategory: schema.expenses.subcategory,
+        total:       sql<number>`SUM(${schema.expenses.amount})`,
+      })
+      .from(schema.expenses)
+      .where(yearCond)
+      .groupBy(schema.expenses.category, schema.expenses.subcategory)
+      .orderBy(sql`SUM(${schema.expenses.amount}) DESC`)
+      .all(),
+    orm
+      .select({
+        amount:       schema.expenses.amount,
+        category:     schema.expenses.category,
+        subcategory:  schema.expenses.subcategory,
+        description:  schema.expenses.description,
+        expense_date: schema.expenses.expense_date,
+      })
+      .from(schema.expenses)
+      .where(yearCond)
+      .orderBy(sql`${schema.expenses.amount} DESC, ${schema.expenses.expense_date} DESC`)
+      .limit(5)
+      .all(),
+    dbGetBudgetRule(d1, userId),
+  ]);
+
+  return {
+    year,
+    totalAmount: Number(totalsRow?.total ?? 0),
+    transactionCount: Number(totalsRow?.count ?? 0),
+    monthlyTotals: monthlyRows.map(r => ({
+      month: Number(r.month),
+      total: Number(r.total ?? 0),
+      count: Number(r.count ?? 0),
+    })),
+    categories: categoryRows.map(r => ({
+      category: r.category,
+      subcategory: r.subcategory ?? "",
+      total: Number(r.total ?? 0),
+    })),
+    topExpenses: topRows.map(r => ({
+      amount: Number(r.amount),
+      category: r.category,
+      subcategory: r.subcategory ?? "",
+      description: r.description ?? "",
+      expense_date: r.expense_date,
+    })),
+    budgetJson,
+  };
+}
+

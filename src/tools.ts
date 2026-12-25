@@ -24,6 +24,7 @@ import {
 } from "./replies";
 
 import type { GeminiFunctionTool } from "./gemini";
+import { generateMonthlyReport, generateYearlyReport } from "./report";
 
 export const TOOL_DEFINITIONS: readonly GeminiFunctionTool[] = [
   {
@@ -65,7 +66,7 @@ Generate tags in English, lowercase, per item: place name, food/item, payment co
   {
     type: "function",
     name: "query_expenses",
-    description: `Query or summarise past expenses.
+    description: `Query or summarise past expenses for a specific month.
 mode:
   "summary" — full category+subcategory breakdown. Triggers: "summary", "summary bulan ni", "summary bulan lepas", "summary bulan [N]"
   "total"   — total amount spent. Triggers: "how much", "total", "berapa banyak", "jumlah"
@@ -85,6 +86,25 @@ If the user did not specify a month or year, default to current_month and curren
         tag:      { type: "string", description: "Place/food/item keyword or omit if not filtering by tag" },
       },
       required: ["mode", "month", "year"],
+    },
+  },
+  {
+    type: "function",
+    name: "analyze_spending",
+    description: `Generate a full spending report with AI analysis, trends, budget comparison, top expenses, and savings tips.
+Use this whenever the user asks for a report, analysis, review, or insights — either for a month OR for a full year.
+Triggers: "report", "analyze my spending", "spending analysis", "analisis perbelanjaan", "monthly report", "yearly report", "annual report", "report tahun ni", "report bulan ni", "report bulan lepas", "how did I spend this year".
+scope:
+  "month" — monthly report & analysis (requires month 1-12 and year; defaults to current_month/current_year; use previous_month/previous_month_year for "last month"/"bulan lepas")
+  "year"  — full-year annual report & analysis (requires year; defaults to current_year; use current_year - 1 for "last year"/"tahun lepas")`,
+    parameters: {
+      type: "object",
+      properties: {
+        scope: { type: "string", enum: ["month", "year"] },
+        month: { type: "number", description: "Month number 1-12 (used when scope is 'month')" },
+        year:  { type: "number", description: "4-digit year, e.g. 2026" },
+      },
+      required: ["scope", "year"],
     },
   },
   {
@@ -124,13 +144,16 @@ export async function executeTool(
   rawParams: Record<string, any>,
   user: UserRecord,
   d1: D1Database,
-  webUrl: string
+  webUrl: string,
+  geminiApiKey: string = ""
 ): Promise<string> {
   switch (toolName) {
     case "insert_expenses":
       return handleInsertExpenses(rawParams, user.id, d1);
     case "query_expenses":
       return handleQueryExpenses(rawParams, user.id, d1);
+    case "analyze_spending":
+      return handleAnalyzeSpending(rawParams, user.id, d1, geminiApiKey);
     case "undo_last_expense":
       return handleUndoLastExpense(user.id, d1);
     case "get_budget":
@@ -263,6 +286,39 @@ async function handleQueryExpenses(
   } catch (e) {
     console.log("❌ query_expenses error:", e);
     return replyQueryError();
+  }
+}
+
+async function handleAnalyzeSpending(
+  rawParams: Record<string, any>,
+  userId: number,
+  d1: D1Database,
+  geminiApiKey: string
+): Promise<string> {
+  try {
+    const ctx = getMalaysiaDateContext();
+    const scope = rawParams.scope === "year" ? "year" : "month";
+
+    const hasYear = rawParams.year !== null && rawParams.year !== undefined && rawParams.year !== "";
+    let year = hasYear ? Number(rawParams.year) : ctx.year;
+    if (!Number.isFinite(year) || year < 2000 || year > 2100) year = ctx.year;
+
+    if (scope === "year") {
+      return await generateYearlyReport(d1, userId, year, geminiApiKey);
+    }
+
+    const hasMonth = rawParams.month !== null && rawParams.month !== undefined && rawParams.month !== "";
+    let month = hasMonth ? Number(rawParams.month) : ctx.month;
+    if (hasMonth && month === 0) {
+      month = 12;
+      year = year - 1;
+    }
+    if (!Number.isFinite(month) || month < 1 || month > 12) month = ctx.month;
+
+    return await generateMonthlyReport(d1, userId, month, year, geminiApiKey);
+  } catch (e) {
+    console.log("❌ analyze_spending error:", e);
+    return "❌ Couldn't generate your spending report right now. Please try again.";
   }
 }
 

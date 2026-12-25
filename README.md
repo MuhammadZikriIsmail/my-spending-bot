@@ -44,8 +44,9 @@ Personality rewriting (`personality.ts`) is currently disabled in `worker.ts` to
 | `src/telegram.ts` | Telegram Bot API adapter (typing indicator, safe HTML formatting, file downloads) |
 | `src/gemini.ts` | Lightweight `fetch`-based Gemini Interactions `v1` client + timeout/fallback + extractors |
 | `src/ai.ts` | Tool-calling agent loop (`gemini-3.5-flash-lite`) with Malaysia date/rollover context |
-| `src/tools.ts` | Gemini function tool declarations + handlers (insert, query, undo, budget, help, links) |
-| `src/tools-db.ts` | Drizzle D1 reads/writes, Malaysia date parsing (`YYYY-MM-DD` & `dd/mm`), user linking |
+| `src/tools.ts` | Gemini function tool declarations + handlers (insert, query, report/analysis, undo, budget, help, links) |
+| `src/tools-db.ts` | Drizzle D1 reads/writes, report SQL aggregations, Malaysia date parsing, user linking |
+| `src/report.ts` | Monthly & annual spending report formatters + Gemini AI spending analysis |
 | `src/audio.ts` | Downloads Telegram voice/audio notes and transcribes via Gemini inline audio |
 | `src/receipt.ts` | Unified photo + PDF receipt extraction via Gemini multimodal + JSON schema |
 | `src/validation.ts` | Rule-based anomaly check on extracted receipt amounts before saving |

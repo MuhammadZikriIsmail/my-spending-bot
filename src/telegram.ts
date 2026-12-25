@@ -115,13 +115,46 @@ export function formatTextAsTelegramHtml(text: string): string {
   out = out.replace(/https?:\/\/[^\s]+/g, (url: string) => stash(escapeHtml(url)));
 
   out = escapeHtml(out);
+  out = out.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
   out = out.replace(/(?<!\w)\*([^*\n]+)\*(?!\w)/g, "<b>$1</b>");
   out = out.replace(/(?<![\w/])_([^_\n]+)_(?![\w/])/g, "<i>$1</i>");
 
   return out.replace(/\u0000PLACEHOLDER_(\d+)\u0000/g, (_m, idx: string) => placeholders[Number(idx)] ?? "");
 }
 
-export async function sendTelegramMessage(
+const TELEGRAM_MAX_MESSAGE_CHARS = 3800;
+
+/**
+ * Splits a long message along paragraph/line boundaries so each chunk stays
+ * safely below Telegram's 4,096-character limit (leaving room for HTML tags).
+ */
+export function splitTelegramMessage(
+  text: string,
+  maxLength: number = TELEGRAM_MAX_MESSAGE_CHARS
+): string[] {
+  if (text.length <= maxLength) return [text];
+
+  const chunks: string[] = [];
+  let remaining = text;
+
+  while (remaining.length > maxLength) {
+    let splitAt = remaining.lastIndexOf("\n\n", maxLength);
+    if (splitAt < maxLength * 0.4) {
+      splitAt = remaining.lastIndexOf("\n", maxLength);
+    }
+    if (splitAt < maxLength * 0.3) {
+      splitAt = maxLength;
+    }
+
+    chunks.push(remaining.slice(0, splitAt).trimEnd());
+    remaining = remaining.slice(splitAt).trimStart();
+  }
+
+  if (remaining) chunks.push(remaining);
+  return chunks;
+}
+
+async function sendSingleTelegramMessage(
   chatId: number | string,
   text: string,
   botToken: string
@@ -155,6 +188,17 @@ export async function sendTelegramMessage(
 
   if (!fallbackRes.ok) {
     console.log("❌ Telegram plain-text send error:", fallbackRes.status, await fallbackRes.text());
+  }
+}
+
+export async function sendTelegramMessage(
+  chatId: number | string,
+  text: string,
+  botToken: string
+): Promise<void> {
+  const chunks = splitTelegramMessage(text);
+  for (const chunk of chunks) {
+    await sendSingleTelegramMessage(chatId, chunk, botToken);
   }
 }
 

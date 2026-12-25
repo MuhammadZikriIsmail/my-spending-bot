@@ -131,11 +131,19 @@ _With a date: "nasi lemak 5 15/6" or "groceries 80 yesterday"_
 • \`summary bulan lepas\` — last month
 • \`summary bulan 3\` — specific month (March)
 
+*Reports & Analysis (AI insights)*
+• \`/report\` — this month's report + analysis
+• \`/report last\` — last month's report
+• \`/report 11\` or \`/report 2026-11\` — specific month
+• \`/report year\` or \`/year\` — full-year report + analysis
+• \`/report 2025\` — specific year
+
 *Ask questions (natural language)*
 • how much did I spend this month?
 • berapa habis bulan lepas?
 • berapa kali beli kopi this month?
 • show my food expenses this month
+• analyze my 2026 spending
 
 *Quick commands*
 • \`/budget\` — view your budget plan

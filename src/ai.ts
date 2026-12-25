@@ -81,7 +81,7 @@ ${categoriesBlock}`;
           : {};
 
       console.log(`🔧 Tool call: ${toolCall.name}`, params);
-      const result = await executeTool(toolCall.name, params, user, env.DB, env.WEB_URL);
+      const result = await executeTool(toolCall.name, params, user, env.DB, env.WEB_URL, env.GEMINI_API_KEY);
       console.log(`✅ Tool result: ${toolCall.name} →`, result.slice(0, 100));
 
       steps.push({
